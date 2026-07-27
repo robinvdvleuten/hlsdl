@@ -3,7 +3,7 @@ module github.com/robinvdvleuten/hlsdl
 go 1.24.9
 
 require (
-	github.com/alecthomas/kong v1.15.0
+	github.com/alecthomas/kong v1.16.0
 	github.com/charmbracelet/bubbles v1.0.0
 	github.com/charmbracelet/bubbletea v1.3.10
 )
