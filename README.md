@@ -200,4 +200,4 @@ Feel free to open an issue to get feedback on your idea before spending too much
 
 ## License
 
-The MIT License (MIT). Please see [License File](LICENSE.md) for more information.
+The MIT License (MIT). Please see [License File](LICENSE) for more information.
