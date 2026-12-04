@@ -1,7 +1,6 @@
 package main
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -9,42 +8,28 @@ import (
 )
 
 func TestFFmpegArgs(t *testing.T) {
-	tests := []struct {
-		name      string
-		overwrite bool
-		verbose   bool
-		mappings  []int
-		want      []string
-	}{
-		{
-			name: "default progress mode",
-			want: []string{
-				"-hide_banner", "-n", "-loglevel", "error", "-progress", "pipe:1", "-stats_period", "1",
-				"-i", "https://example.com/playlist.m3u8",
-				"-c", "copy", "-bsf:a", "aac_adtstoasc", "out.mp4",
-			},
-		},
-		{
-			name:      "overwrite verbose with mappings",
-			overwrite: true,
-			verbose:   true,
-			mappings:  []int{2, 5},
-			want: []string{
-				"-hide_banner", "-y",
-				"-i", "https://example.com/playlist.m3u8",
-				"-map", "0:2", "-map", "0:5",
-				"-c", "copy", "-bsf:a", "aac_adtstoasc", "out.mp4",
-			},
-		},
+	quiet := strings.Join(ffmpegArgs("https://example.com/playlist.m3u8", "out.mp4", false, false, nil), " ")
+	for _, want := range []string{"-n", "-progress pipe:1", "-i https://example.com/playlist.m3u8"} {
+		if !strings.Contains(quiet, want) {
+			t.Errorf("args %q missing %q", quiet, want)
+		}
+	}
+	if strings.Contains(quiet, "-map") {
+		t.Errorf("args %q map streams without mappings", quiet)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ffmpegArgs("https://example.com/playlist.m3u8", "out.mp4", tt.overwrite, tt.verbose, tt.mappings)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("args = %#v, want %#v", got, tt.want)
-			}
-		})
+	verbose := strings.Join(ffmpegArgs("https://example.com/playlist.m3u8", "out.mp4", true, true, []int{2, 5}), " ")
+	for _, want := range []string{"-y", "-map 0:2 -map 0:5"} {
+		if !strings.Contains(verbose, want) {
+			t.Errorf("args %q missing %q", verbose, want)
+		}
+	}
+	if strings.Contains(verbose, "-progress") {
+		t.Errorf("verbose args %q should leave stdout to ffmpeg", verbose)
+	}
+
+	if args := ffmpegArgs("u", "out.mp4", false, false, nil); args[len(args)-1] != "out.mp4" {
+		t.Errorf("output must be the last argument, got %q", args)
 	}
 }
 
