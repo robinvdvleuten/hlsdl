@@ -47,13 +47,25 @@ func (cli CLI) Run(parent context.Context, stdout, stderr io.Writer) error {
 	}
 	defer cancel()
 
-	jobs, err := cli.downloadJobs()
-	if err != nil {
+	if err := validateOutputDir(cli.OutputDir); err != nil {
 		return err
 	}
 
-	if len(jobs) == 1 {
-		return cli.downloadOne(ctx, ffmpeg, ffprobe, jobs[0], stdout, stderr)
+	if _, err := parseHTTPURL(cli.Input); err == nil {
+		job, err := cli.newJob(cli.Input, cli.Output, map[string]int{})
+		if err != nil {
+			return err
+		}
+		return cli.downloadOne(ctx, ffmpeg, ffprobe, job, stdout, stderr)
+	}
+
+	if cli.Output != "" {
+		return errors.New("output path is only valid for single URL downloads")
+	}
+
+	jobs, err := cli.batchJobs(cli.Input)
+	if err != nil {
+		return err
 	}
 
 	return cli.downloadBatch(ctx, ffmpeg, ffprobe, jobs, stdout, stderr)
@@ -99,32 +111,6 @@ func (cli CLI) downloadBatch(ctx context.Context, ffmpeg, ffprobe string, jobs [
 
 	_, _ = fmt.Fprintf(stderr, "completed %d/%d downloads\nfailed:\n%s\n", len(jobs)-len(failures), len(jobs), strings.Join(failures, "\n"))
 	return fmt.Errorf("%d download(s) failed", len(failures))
-}
-
-func (cli CLI) downloadJobs() ([]downloadJob, error) {
-	if _, err := parseHTTPURL(cli.Input); err == nil {
-		if cli.Output == "" {
-			if err := validateOutputDir(cli.OutputDir); err != nil {
-				return nil, err
-			}
-		}
-
-		job, err := cli.newJob(cli.Input, cli.Output, map[string]int{})
-		if err != nil {
-			return nil, err
-		}
-		return []downloadJob{job}, nil
-	}
-
-	if cli.Output != "" {
-		return nil, errors.New("output path is only valid for single URL downloads")
-	}
-
-	if err := validateOutputDir(cli.OutputDir); err != nil {
-		return nil, err
-	}
-
-	return cli.batchJobs(cli.Input)
 }
 
 func (cli CLI) batchJobs(path string) ([]downloadJob, error) {
