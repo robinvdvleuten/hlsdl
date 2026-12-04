@@ -8,61 +8,7 @@ import (
 	"testing"
 )
 
-func TestParseBatchLine(t *testing.T) {
-	tests := []struct {
-		name       string
-		line       string
-		wantURL    string
-		wantOutput string
-		wantErr    bool
-	}{
-		{
-			name:    "url only",
-			line:    "https://example.com/video/SEG.m3u8",
-			wantURL: "https://example.com/video/SEG.m3u8",
-		},
-		{
-			name:       "url and output",
-			line:       "https://example.com/video/SEG.m3u8 output.mp4",
-			wantURL:    "https://example.com/video/SEG.m3u8",
-			wantOutput: "output.mp4",
-		},
-		{
-			name:       "output path with spaces",
-			line:       "https://example.com/video/SEG.m3u8 My Episode 01.mp4",
-			wantURL:    "https://example.com/video/SEG.m3u8",
-			wantOutput: "My Episode 01.mp4",
-		},
-		{
-			name:    "empty",
-			line:    "",
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotURL, gotOutput, err := parseBatchLine(tt.line)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if gotURL != tt.wantURL {
-				t.Fatalf("url = %q, want %q", gotURL, tt.wantURL)
-			}
-			if gotOutput != tt.wantOutput {
-				t.Fatalf("output = %q, want %q", gotOutput, tt.wantOutput)
-			}
-		})
-	}
-}
-
-func TestValidateURL(t *testing.T) {
+func TestParseHTTPURL(t *testing.T) {
 	tests := []struct {
 		name    string
 		raw     string
@@ -76,7 +22,7 @@ func TestValidateURL(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateURL(tt.raw)
+			_, err := parseHTTPURL(tt.raw)
 			if tt.wantErr && err == nil {
 				t.Fatal("expected error")
 			}
@@ -90,7 +36,7 @@ func TestValidateURL(t *testing.T) {
 func TestValidateOutput(t *testing.T) {
 	dir := t.TempDir()
 	existing := filepath.Join(dir, "existing.mp4")
-	if err := touch(existing); err != nil {
+	if err := os.WriteFile(existing, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -109,7 +55,7 @@ func TestValidateOutput(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := validateOutput(tt.output, tt.overwrite)
+			err := validateOutput(tt.output, tt.overwrite)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -127,51 +73,27 @@ func TestValidateOutput(t *testing.T) {
 }
 
 func TestDeriveOutputPath(t *testing.T) {
-	dir := t.TempDir()
-	seen := make(map[string]int)
-
 	tests := []struct {
-		name    string
-		rawURL  string
-		want    string
-		wantErr bool
+		name   string
+		rawURL string
+		want   string
 	}{
-		{
-			name:   "generic playlist uses parent",
-			rawURL: "https://example.com/show/episode-01/SEG.m3u8",
-			want:   filepath.Join(dir, "episode-01.mp4"),
-		},
-		{
-			name:   "playlist filename",
-			rawURL: "https://example.com/show/episode-02.m3u8?token=secret",
-			want:   filepath.Join(dir, "episode-02.mp4"),
-		},
-		{
-			name:   "duplicate derived name is numbered",
-			rawURL: "https://example.com/show/episode-01/SEG.m3u8",
-			want:   filepath.Join(dir, "episode-01-2.mp4"),
-		},
-		{
-			name:   "unsafe characters sanitized",
-			rawURL: "https://example.com/show/episode:03/SEG.m3u8",
-			want:   filepath.Join(dir, "episode-03.mp4"),
-		},
+		{name: "generic playlist uses parent", rawURL: "https://example.com/show/episode-01/SEG.m3u8", want: "episode-01.mp4"},
+		{name: "playlist filename", rawURL: "https://example.com/show/episode-02.m3u8", want: "episode-02.mp4"},
+		{name: "unsafe characters sanitized", rawURL: "https://example.com/show/episode:03/SEG.m3u8", want: "episode-03.mp4"},
+		{name: "only generic names", rawURL: "https://example.com/master.m3u8", want: "download.mp4"},
+		{name: "fragment ignored", rawURL: "https://example.com/show/index.m3u8#t=10", want: "show.mp4"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := deriveOutputPath(tt.rawURL, dir, seen)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error")
-				}
-				return
-			}
+			parsed, err := parseHTTPURL(tt.rawURL)
 			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
+				t.Fatal(err)
 			}
-			if got != tt.want {
-				t.Fatalf("output = %q, want %q", got, tt.want)
+			got := deriveOutputPath(parsed.Path, "out", map[string]int{})
+			if want := filepath.Join("out", tt.want); got != want {
+				t.Fatalf("output = %q, want %q", got, want)
 			}
 		})
 	}
@@ -185,8 +107,9 @@ func TestBatchJobs(t *testing.T) {
 		"",
 		"https://example.com/show/episode-01/SEG.m3u8",
 		"https://example.com/show/episode-02/SEG.m3u8 explicit output.mp4",
+		"https://example.com/show/episode-01/SEG.m3u8?token=secret",
 	}, "\n")
-	if err := writeFile(input, content); err != nil {
+	if err := os.WriteFile(input, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,16 +122,22 @@ func TestBatchJobs(t *testing.T) {
 	want := []downloadJob{
 		{url: "https://example.com/show/episode-01/SEG.m3u8", output: filepath.Join(dir, "episode-01.mp4")},
 		{url: "https://example.com/show/episode-02/SEG.m3u8", output: "explicit output.mp4"},
+		{url: "https://example.com/show/episode-01/SEG.m3u8?token=secret", output: filepath.Join(dir, "episode-01-2.mp4")},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("jobs = %#v, want %#v", got, want)
 	}
 }
 
-func touch(path string) error {
-	return writeFile(path, "")
-}
+func TestBatchJobsReportsLine(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "downloads.txt")
+	if err := os.WriteFile(input, []byte("# comment\nftp://example.com/a.m3u8\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
-func writeFile(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0o644)
+	_, err := CLI{OutputDir: dir}.batchJobs(input)
+	if err == nil || !strings.Contains(err.Error(), "downloads.txt:2:") {
+		t.Fatalf("error = %v, want it to name downloads.txt:2", err)
+	}
 }

@@ -102,44 +102,32 @@ func (cli CLI) downloadBatch(ctx context.Context, ffmpeg, ffprobe string, jobs [
 }
 
 func (cli CLI) downloadJobs() ([]downloadJob, error) {
-	if isHTTPURL(cli.Input) {
-		output := cli.Output
-		if output == "" {
-			var err error
+	if _, err := parseHTTPURL(cli.Input); err == nil {
+		if cli.Output == "" {
 			if err := validateOutputDir(cli.OutputDir); err != nil {
 				return nil, err
 			}
-
-			output, err = deriveOutputPath(cli.Input, cli.OutputDir, nil)
-			if err != nil {
-				return nil, err
-			}
 		}
 
-		if err := validateURL(cli.Input); err != nil {
-			return nil, err
-		}
-
-		output, err := validateOutput(output, cli.Overwrite)
+		job, err := cli.newJob(cli.Input, cli.Output, map[string]int{})
 		if err != nil {
 			return nil, err
 		}
-
-		return []downloadJob{{url: cli.Input, output: output}}, nil
+		return []downloadJob{job}, nil
 	}
 
 	if cli.Output != "" {
 		return nil, errors.New("output path is only valid for single URL downloads")
 	}
 
-	return cli.batchJobs(cli.Input)
-}
-
-func (cli CLI) batchJobs(path string) ([]downloadJob, error) {
 	if err := validateOutputDir(cli.OutputDir); err != nil {
 		return nil, err
 	}
 
+	return cli.batchJobs(cli.Input)
+}
+
+func (cli CLI) batchJobs(path string) ([]downloadJob, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("could not open input file: %w", err)
@@ -155,28 +143,15 @@ func (cli CLI) batchJobs(path string) ([]downloadJob, error) {
 			continue
 		}
 
-		url, output, err := parseBatchLine(raw)
+		url := strings.Fields(raw)[0]
+		output := strings.TrimSpace(strings.TrimPrefix(raw, url))
+
+		job, err := cli.newJob(url, output, seen)
 		if err != nil {
 			return nil, fmt.Errorf("%s:%d: %w", path, line, err)
 		}
 
-		if err := validateURL(url); err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, line, err)
-		}
-
-		if output == "" {
-			output, err = deriveOutputPath(url, cli.OutputDir, seen)
-			if err != nil {
-				return nil, fmt.Errorf("%s:%d: %w", path, line, err)
-			}
-		}
-
-		output, err = validateOutput(output, cli.Overwrite)
-		if err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, line, err)
-		}
-
-		jobs = append(jobs, downloadJob{url: url, output: output})
+		jobs = append(jobs, job)
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -189,54 +164,51 @@ func (cli CLI) batchJobs(path string) ([]downloadJob, error) {
 	return jobs, nil
 }
 
-func parseBatchLine(line string) (string, string, error) {
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return "", "", errors.New("missing URL")
+// newJob derives the output path when output is empty; seen numbers repeated derived names.
+func (cli CLI) newJob(rawURL, output string, seen map[string]int) (downloadJob, error) {
+	parsed, err := parseHTTPURL(rawURL)
+	if err != nil {
+		return downloadJob{}, err
 	}
 
-	url := fields[0]
-	output := strings.TrimSpace(strings.TrimPrefix(line, url))
-	url = strings.TrimSpace(url)
-	output = strings.TrimSpace(output)
-
-	if url == "" {
-		return "", "", errors.New("missing URL")
+	if output == "" {
+		output = deriveOutputPath(parsed.Path, cli.OutputDir, seen)
 	}
 
-	return url, output, nil
+	if err := validateOutput(output, cli.Overwrite); err != nil {
+		return downloadJob{}, err
+	}
+
+	return downloadJob{url: rawURL, output: output}, nil
 }
 
-func validateURL(raw string) error {
+func parseHTTPURL(raw string) (*url.URL, error) {
 	parsed, err := url.ParseRequestURI(raw)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return nil, fmt.Errorf("invalid URL: %w", err)
 	}
 
 	switch parsed.Scheme {
 	case "http", "https":
-		return nil
+		// ParseRequestURI keeps a #fragment inside Path; Parse splits it off.
+		return url.Parse(raw)
 	default:
-		return fmt.Errorf("URL must use http or https, got %q", parsed.Scheme)
+		return nil, fmt.Errorf("URL must use http or https, got %q", parsed.Scheme)
 	}
 }
 
-func validateOutput(output string, overwrite bool) (string, error) {
-	if strings.TrimSpace(output) == "" {
-		return "", errors.New("output path is required")
-	}
-
+func validateOutput(output string, overwrite bool) error {
 	if strings.ToLower(filepath.Ext(output)) != ".mp4" {
-		return "", errors.New("output path must end in .mp4")
+		return errors.New("output path must end in .mp4")
 	}
 
 	if _, err := os.Stat(output); err == nil && !overwrite {
-		return "", fmt.Errorf("%s already exists; pass --overwrite to replace it", output)
+		return fmt.Errorf("%s already exists; pass --overwrite to replace it", output)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("could not inspect output path: %w", err)
+		return fmt.Errorf("could not inspect output path: %w", err)
 	}
 
-	return output, nil
+	return nil
 }
 
 func validateOutputDir(outputDir string) error {
@@ -250,44 +222,20 @@ func validateOutputDir(outputDir string) error {
 	return nil
 }
 
-func isHTTPURL(raw string) bool {
-	parsed, err := url.ParseRequestURI(raw)
-	if err != nil {
-		return false
-	}
-	return parsed.Scheme == "http" || parsed.Scheme == "https"
-}
-
-func deriveOutputPath(rawURL, outputDir string, seen map[string]int) (string, error) {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return "", fmt.Errorf("invalid URL: %w", err)
-	}
-
-	name := derivedNameFromPath(parsed.Path)
-	if name == "" {
-		name = "download"
-	}
-
-	name = sanitizeFilename(name)
-	if name == "" {
-		name = "download"
-	}
-
+func deriveOutputPath(urlPath, outputDir string, seen map[string]int) string {
+	name := sanitizeFilename(derivedNameFromPath(urlPath))
 	base := strings.TrimSuffix(name, filepath.Ext(name))
 	if base == "" {
 		base = "download"
 	}
 
 	filename := base + ".mp4"
-	if seen != nil {
-		seen[filename]++
-		if seen[filename] > 1 {
-			filename = fmt.Sprintf("%s-%d.mp4", base, seen[filename])
-		}
+	seen[filename]++
+	if seen[filename] > 1 {
+		filename = fmt.Sprintf("%s-%d.mp4", base, seen[filename])
 	}
 
-	return filepath.Join(outputDir, filename), nil
+	return filepath.Join(outputDir, filename)
 }
 
 func derivedNameFromPath(path string) string {
@@ -303,12 +251,11 @@ func derivedNameFromPath(path string) string {
 }
 
 func isGenericPlaylistName(name string) bool {
-	lower := strings.ToLower(name)
-	switch lower {
-	case "seg.m3u8", "index.m3u8", "master.m3u8", "playlist.m3u8", "manifest.m3u8":
+	switch strings.TrimSuffix(strings.ToLower(name), ".m3u8") {
+	case "seg", "index", "master", "playlist", "manifest":
 		return true
 	default:
-		return lower == "seg" || lower == "index" || lower == "master" || lower == "playlist" || lower == "manifest"
+		return false
 	}
 }
 
