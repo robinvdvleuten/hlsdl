@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/progress"
@@ -12,12 +10,22 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-type progressUpdateMsg struct {
-	processed time.Duration
-	speed     string
-}
+// showProgress draws a progress bar, or a spinner when total is unknown, on out until stop is called.
+func showProgress(out io.Writer, total time.Duration) (update func(progressUpdate), stop func() error) {
+	program := tea.NewProgram(newProgressModel(total), tea.WithOutput(out), tea.WithInput(nil))
+	done := make(chan error, 1)
+	go func() {
+		_, err := program.Run()
+		done <- err
+	}()
 
-type downloadDoneMsg struct{}
+	update = func(msg progressUpdate) { program.Send(msg) }
+	stop = func() error {
+		program.Quit()
+		return <-done
+	}
+	return update, stop
+}
 
 type progressModel struct {
 	spinner   spinner.Model
@@ -43,7 +51,7 @@ func (m progressModel) Init() tea.Cmd {
 
 func (m progressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case progressUpdateMsg:
+	case progressUpdate:
 		if msg.processed > 0 {
 			m.processed = msg.processed
 		}
@@ -51,8 +59,6 @@ func (m progressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.speed = msg.speed
 		}
 		return m, nil
-	case downloadDoneMsg:
-		return m, tea.Quit
 	case spinner.TickMsg:
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
@@ -63,10 +69,7 @@ func (m progressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m progressModel) View() string {
-	processed := "00:00:00"
-	if m.processed > 0 {
-		processed = formatDuration(m.processed)
-	}
+	processed := formatDuration(m.processed)
 
 	speed := "unknown"
 	if m.speed != "" && m.speed != "N/A" {
@@ -74,7 +77,7 @@ func (m progressModel) View() string {
 	}
 
 	if m.total > 0 {
-		percent := clampPercent(float64(m.processed) / float64(m.total))
+		percent := min(float64(m.processed)/float64(m.total), 1)
 		return fmt.Sprintf(
 			"Downloading %s %3.0f%%  %s / %s  speed %s\n",
 			m.progress.ViewAs(percent),
@@ -88,67 +91,6 @@ func (m progressModel) View() string {
 	return fmt.Sprintf("%s Downloading... processed %s, speed %s\n", m.spinner.View(), processed, speed)
 }
 
-func scanProgress(reader io.Reader, update func(progressUpdateMsg)) error {
-	scanner := bufio.NewScanner(reader)
-
-	var current progressUpdateMsg
-	for scanner.Scan() {
-		key, value, ok := strings.Cut(scanner.Text(), "=")
-		if !ok {
-			continue
-		}
-
-		switch key {
-		case "out_time_ms":
-			if processed, ok := parseOutTimeMS(value); ok {
-				current.processed = processed
-			}
-		case "out_time":
-			if processed, ok := parseOutTime(value); ok {
-				current.processed = processed
-			}
-		case "speed":
-			current.speed = value
-		case "progress":
-			update(current)
-		}
-	}
-
-	return scanner.Err()
-}
-
-func parseOutTimeMS(value string) (time.Duration, bool) {
-	microseconds, err := time.ParseDuration(value + "us")
-	if err != nil {
-		return 0, false
-	}
-	return microseconds, true
-}
-
-func parseOutTime(value string) (time.Duration, bool) {
-	parts := strings.Split(value, ":")
-	if len(parts) != 3 {
-		return 0, false
-	}
-
-	hours, err := time.ParseDuration(parts[0] + "h")
-	if err != nil {
-		return 0, false
-	}
-
-	minutes, err := time.ParseDuration(parts[1] + "m")
-	if err != nil {
-		return 0, false
-	}
-
-	seconds, err := time.ParseDuration(parts[2] + "s")
-	if err != nil {
-		return 0, false
-	}
-
-	return hours + minutes + seconds, true
-}
-
 func formatDuration(duration time.Duration) string {
 	total := int64(duration.Round(time.Second).Seconds())
 	hours := total / 3600
@@ -156,14 +98,4 @@ func formatDuration(duration time.Duration) string {
 	seconds := total % 60
 
 	return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
-}
-
-func clampPercent(percent float64) float64 {
-	if percent < 0 {
-		return 0
-	}
-	if percent > 1 {
-		return 1
-	}
-	return percent
 }

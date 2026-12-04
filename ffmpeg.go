@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -8,11 +9,16 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
-func (cli CLI) runDownload(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.Writer, total time.Duration) error {
+type progressUpdate struct {
+	processed time.Duration
+	speed     string
+}
+
+func (cli CLI) runFFmpeg(ctx context.Context, ffmpeg string, job downloadJob, probe probeResult, stdout, stderr io.Writer) error {
+	cmd := exec.CommandContext(ctx, ffmpeg, ffmpegArgs(job.url, job.output, cli.Overwrite, cli.Verbose, probe.mappings)...)
+
 	if cli.Verbose {
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
@@ -34,42 +40,26 @@ func (cli CLI) runDownload(ctx context.Context, cmd *exec.Cmd, stdout, stderr io
 		return fmt.Errorf("could not start ffmpeg: %w", err)
 	}
 
-	var program *tea.Program
-	programDone := make(chan error, 1)
+	update, stop := func(progressUpdate) {}, func() error { return nil }
 	if !cli.Quiet {
-		program = tea.NewProgram(newProgressModel(total), tea.WithOutput(stdout), tea.WithInput(nil))
-		go func() {
-			_, err := program.Run()
-			programDone <- err
-		}()
+		update, stop = showProgress(stdout, probe.duration)
 	}
 
-	scannerErr := scanProgress(progress, func(update progressUpdateMsg) {
-		if program != nil {
-			program.Send(update)
-		}
-	})
-
+	scanErr := scanProgress(progress, update)
 	runErr := cmd.Wait()
-	if program != nil {
-		program.Send(downloadDoneMsg{})
-		if err := <-programDone; err != nil && runErr == nil {
-			runErr = err
-		}
+	if err := stop(); err != nil && runErr == nil {
+		runErr = err
+	}
+	if scanErr != nil && runErr == nil {
+		runErr = scanErr
 	}
 
-	if scannerErr != nil && runErr == nil {
-		runErr = scannerErr
-	}
 	if runErr != nil {
 		message := strings.TrimSpace(ffmpegErr.String())
 		if message != "" {
 			return fmt.Errorf("ffmpeg failed: %w\n%s", runErr, message)
 		}
 		return fmt.Errorf("ffmpeg failed: %w", runErr)
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
 	}
 
 	return nil
@@ -101,4 +91,30 @@ func ffmpegArgs(inputURL, output string, overwrite, verbose bool, mappings []int
 	)
 
 	return args
+}
+
+func scanProgress(reader io.Reader, update func(progressUpdate)) error {
+	scanner := bufio.NewScanner(reader)
+
+	var current progressUpdate
+	for scanner.Scan() {
+		key, value, ok := strings.Cut(scanner.Text(), "=")
+		if !ok {
+			continue
+		}
+
+		switch key {
+		case "out_time_ms":
+			// ffmpeg reports out_time_ms in microseconds.
+			if processed, err := time.ParseDuration(value + "us"); err == nil {
+				current.processed = processed
+			}
+		case "speed":
+			current.speed = value
+		case "progress":
+			update(current)
+		}
+	}
+
+	return scanner.Err()
 }

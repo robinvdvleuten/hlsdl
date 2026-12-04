@@ -2,7 +2,10 @@ package main
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestFFmpegArgs(t *testing.T) {
@@ -42,5 +45,28 @@ func TestFFmpegArgs(t *testing.T) {
 				t.Fatalf("args = %#v, want %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestScanProgress(t *testing.T) {
+	// Two blocks as printed by `ffmpeg -progress pipe:1`.
+	input := strings.NewReader(strings.Join([]string{
+		"frame=40", "out_time_us=N/A", "out_time_ms=N/A", "out_time=N/A", "speed=N/A", "progress=continue",
+		"frame=100", "out_time_us=4040278", "out_time_ms=4040278", "out_time=00:00:04.040278", "speed=3.0x", "progress=end",
+	}, "\n"))
+
+	var updates []progressUpdate
+	if err := scanProgress(input, func(update progressUpdate) {
+		updates = append(updates, update)
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := []progressUpdate{
+		{processed: 0, speed: "N/A"},
+		{processed: 4040278 * time.Microsecond, speed: "3.0x"},
+	}
+	if !slices.Equal(updates, want) {
+		t.Fatalf("updates = %+v, want %+v", updates, want)
 	}
 }

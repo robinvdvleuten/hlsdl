@@ -61,10 +61,8 @@ func (cli CLI) Run(parent context.Context, stdout, stderr io.Writer) error {
 
 func (cli CLI) downloadOne(ctx context.Context, ffmpeg, ffprobe string, job downloadJob, stdout, stderr io.Writer) error {
 	probe := probeInput(ctx, ffprobe, job.url)
-	args := ffmpegArgs(job.url, job.output, cli.Overwrite, cli.Verbose, probe.mappings)
-	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 
-	if err := cli.runDownload(ctx, cmd, stdout, stderr, probe.duration); err != nil {
+	if err := cli.runFFmpeg(ctx, ffmpeg, job, probe, stdout, stderr); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("download timed out after %s", cli.Timeout)
 		}
