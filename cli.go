@@ -49,7 +49,9 @@ func (cli CLI) Run(parent context.Context, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if _, err := parseHTTPURL(cli.Input); err == nil {
+	// Any scheme makes the input a URL, so newJob rejects non-http(s) ones;
+	// one-letter schemes are Windows drive letters (C:\list.txt) and stay file paths.
+	if parsed, err := url.Parse(cli.Input); err == nil && len(parsed.Scheme) > 1 {
 		job, err := cli.newJob(cli.Input, cli.Output, map[string]int{})
 		if err != nil {
 			return err

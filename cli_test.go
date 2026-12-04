@@ -35,6 +35,8 @@ func TestRunInput(t *testing.T) {
 		wantErr string
 	}{
 		{name: "http URL without ffprobe", input: "http://example.com/show/SEG.m3u8", output: filepath.Join(dir, "show.mp4")},
+		{name: "other scheme", input: "ftp://example.com/show/SEG.m3u8", wantErr: "http or https"},
+		{name: "drive letter is a file path", input: `C:\downloads.txt`, wantErr: "could not open input file"},
 	}
 
 	for _, tt := range tests {

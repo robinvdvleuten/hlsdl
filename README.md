@@ -53,6 +53,8 @@ hlsdl <input> [output] [flags]
 - an HTTP(S) `.m3u8` URL
 - a text file containing multiple downloads
 
+URLs with any other scheme, such as `ftp://`, are rejected.
+
 ## Changelog
 
 Please see [CHANGELOG](CHANGELOG.md) for more information on what has changed recently.
