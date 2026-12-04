@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeFFmpeg leaves only an ffmpeg running script on PATH, so ffprobe is missing.
@@ -53,6 +54,31 @@ func TestRunInput(t *testing.T) {
 				t.Fatalf("error = %v, want substring %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestRunBatchStopsAtTimeout(t *testing.T) {
+	fakeFFmpeg(t, "exec /bin/sleep 5")
+	dir := t.TempDir()
+	input := filepath.Join(dir, "downloads.txt")
+	if err := os.WriteFile(input, []byte("https://example.com/a/SEG.m3u8\nhttps://example.com/b/SEG.m3u8\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stderr strings.Builder
+	cli := CLI{Input: input, OutputDir: dir, Quiet: true, Timeout: 200 * time.Millisecond}
+	if err := cli.Run(context.Background(), io.Discard, &stderr); err == nil {
+		t.Fatal("expected error")
+	}
+
+	for _, want := range []string{
+		"- https://example.com/a/SEG.m3u8: download timed out",
+		"- https://example.com/b/SEG.m3u8: not run",
+		"completed 0/2 downloads",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr = %q, want substring %q", stderr.String(), want)
+		}
 	}
 }
 

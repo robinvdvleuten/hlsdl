@@ -92,6 +92,14 @@ func (cli CLI) downloadBatch(ctx context.Context, ffmpeg, ffprobe string, jobs [
 	var failures []string
 
 	for index, job := range jobs {
+		// --timeout limits the whole batch: once it expires, start nothing new.
+		if ctx.Err() == context.DeadlineExceeded {
+			for _, skipped := range jobs[index:] {
+				failures = append(failures, fmt.Sprintf("- %s: not run, timed out after %s", skipped.url, cli.Timeout))
+			}
+			break
+		}
+
 		if !cli.Quiet {
 			_, _ = fmt.Fprintf(stdout, "[%d/%d] %s\n", index+1, len(jobs), job.output)
 		}

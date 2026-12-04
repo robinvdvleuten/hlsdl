@@ -104,6 +104,9 @@ before each download:
 There is no aggregate progress bar for the whole batch; each download keeps its
 own progress indicator.
 
+`--timeout` limits the whole batch. When it expires, the running download is
+stopped and the remaining items are reported as not run.
+
 ## Batch File Format
 
 Each non-empty line contains a URL and, optionally, an output path:
