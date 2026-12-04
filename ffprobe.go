@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os/exec"
@@ -50,31 +49,33 @@ func probeInput(parent context.Context, ffprobe, inputURL string) probeResult {
 		inputURL,
 	)
 
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
+	output, err := cmd.Output()
+	if err != nil {
 		return probeResult{}
 	}
 
+	return parseProbe(output)
+}
+
+// parseProbe picks the best video stream and an audio stream to go with it from ffprobe JSON.
+func parseProbe(data []byte) probeResult {
 	var probe ffprobeOutput
-	if err := json.Unmarshal(output.Bytes(), &probe); err != nil {
+	if err := json.Unmarshal(data, &probe); err != nil {
 		return probeResult{}
 	}
 
 	video, ok := bestVideoStream(probe.Streams)
+	result := probeResult{duration: bestDuration(probe, video)}
 	if !ok {
-		return probeResult{duration: bestDuration(probe, nil)}
+		return result
 	}
 
-	mappings := []int{video.Index}
+	result.mappings = []int{video.Index}
 	if audio, ok := audioForVideo(probe, video.Index); ok {
-		mappings = append(mappings, audio.Index)
+		result.mappings = append(result.mappings, audio.Index)
 	}
 
-	return probeResult{
-		mappings: mappings,
-		duration: bestDuration(probe, &video),
-	}
+	return result
 }
 
 func bestVideoStream(streams []ffprobeStream) (ffprobeStream, bool) {
@@ -140,11 +141,9 @@ func audioForVideo(probe ffprobeOutput, videoIndex int) (ffprobeStream, bool) {
 	return ffprobeStream{}, false
 }
 
-func bestDuration(probe ffprobeOutput, selectedVideo *ffprobeStream) time.Duration {
-	if selectedVideo != nil {
-		if duration := parseSecondsDuration(selectedVideo.Duration); duration > 0 {
-			return duration
-		}
+func bestDuration(probe ffprobeOutput, video ffprobeStream) time.Duration {
+	if duration := parseSecondsDuration(video.Duration); duration > 0 {
+		return duration
 	}
 
 	var best time.Duration
@@ -170,10 +169,6 @@ func parseInt(value string) int {
 }
 
 func parseSecondsDuration(value string) time.Duration {
-	if value == "" || value == "N/A" {
-		return 0
-	}
-
 	seconds, err := strconv.ParseFloat(value, 64)
 	if err != nil {
 		return 0

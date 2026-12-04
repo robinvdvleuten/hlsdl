@@ -68,7 +68,7 @@ func TestBestDuration(t *testing.T) {
 		Format: ffprobeFormat{Duration: "20"},
 	}
 
-	got := bestDuration(probe, &selected)
+	got := bestDuration(probe, selected)
 	if got != 12500*time.Millisecond {
 		t.Fatalf("duration = %s, want 12.5s", got)
 	}
