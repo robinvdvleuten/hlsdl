@@ -52,7 +52,7 @@ func (cli CLI) Run(parent context.Context, stdout, stderr io.Writer) error {
 	// Any scheme makes the input a URL, so newJob rejects non-http(s) ones;
 	// one-letter schemes are Windows drive letters (C:\list.txt) and stay file paths.
 	if parsed, err := url.Parse(cli.Input); err == nil && len(parsed.Scheme) > 1 {
-		job, err := cli.newJob(cli.Input, cli.Output, map[string]int{})
+		job, err := cli.newJob(cli.Input, cli.Output, map[string]bool{})
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func (cli CLI) batchJobs(path string) ([]downloadJob, error) {
 	}
 	defer func() { _ = file.Close() }()
 
-	seen := make(map[string]int)
+	seen := make(map[string]bool)
 	var jobs []downloadJob
 	scanner := bufio.NewScanner(file)
 	for line := 1; scanner.Scan(); line++ {
@@ -158,8 +158,9 @@ func (cli CLI) batchJobs(path string) ([]downloadJob, error) {
 	return jobs, nil
 }
 
-// newJob derives the output path when output is empty; seen numbers repeated derived names.
-func (cli CLI) newJob(rawURL, output string, seen map[string]int) (downloadJob, error) {
+// newJob derives the output path when output is empty; seen holds the outputKey of
+// earlier jobs' outputs, which a derived name avoids and an explicit one must not reuse.
+func (cli CLI) newJob(rawURL, output string, seen map[string]bool) (downloadJob, error) {
 	parsed, err := parseHTTPURL(rawURL)
 	if err != nil {
 		return downloadJob{}, err
@@ -172,6 +173,12 @@ func (cli CLI) newJob(rawURL, output string, seen map[string]int) (downloadJob, 
 	if err := validateOutput(output, cli.Overwrite); err != nil {
 		return downloadJob{}, err
 	}
+
+	key := outputKey(output)
+	if seen[key] {
+		return downloadJob{}, fmt.Errorf("%s is already the output of an earlier download", output)
+	}
+	seen[key] = true
 
 	return downloadJob{url: rawURL, output: output}, nil
 }
@@ -205,6 +212,14 @@ func validateOutput(output string, overwrite bool) error {
 	return nil
 }
 
+// outputKey identifies an output file: --output-dir is absolute while batch-file outputs are relative.
+func outputKey(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
 func validateOutputDir(outputDir string) error {
 	info, err := os.Stat(outputDir)
 	if err != nil {
@@ -216,20 +231,20 @@ func validateOutputDir(outputDir string) error {
 	return nil
 }
 
-func deriveOutputPath(urlPath, outputDir string, seen map[string]int) string {
+// deriveOutputPath names the output after the URL path, numbered past paths already in seen.
+func deriveOutputPath(urlPath, outputDir string, seen map[string]bool) string {
 	name := sanitizeFilename(derivedNameFromPath(urlPath))
 	base := strings.TrimSuffix(name, filepath.Ext(name))
 	if base == "" {
 		base = "download"
 	}
 
-	filename := base + ".mp4"
-	seen[filename]++
-	if seen[filename] > 1 {
-		filename = fmt.Sprintf("%s-%d.mp4", base, seen[filename])
+	output := filepath.Join(outputDir, base+".mp4")
+	for n := 2; seen[outputKey(output)]; n++ {
+		output = filepath.Join(outputDir, fmt.Sprintf("%s-%d.mp4", base, n))
 	}
 
-	return filepath.Join(outputDir, filename)
+	return output
 }
 
 func derivedNameFromPath(path string) string {

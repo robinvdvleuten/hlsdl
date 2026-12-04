@@ -153,13 +153,15 @@ https://example.com/video/SEG.m3u8      -> video.mp4
 https://example.com/show/episode.m3u8   -> episode.mp4
 ```
 
-In batch mode, duplicate derived names are numbered:
+In batch mode, a derived name that matches an earlier output is numbered:
 
 ```text
 episode.mp4
 episode-2.mp4
 episode-3.mp4
 ```
+
+An explicit output path that an earlier line already writes to is an error.
 
 Existing files are not overwritten unless `--overwrite` is passed.
 

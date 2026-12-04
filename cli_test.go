@@ -165,7 +165,7 @@ func TestDeriveOutputPath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := deriveOutputPath(parsed.Path, "out", map[string]int{})
+			got := deriveOutputPath(parsed.Path, "out", map[string]bool{})
 			if want := filepath.Join("out", tt.want); got != want {
 				t.Fatalf("output = %q, want %q", got, want)
 			}
@@ -200,6 +200,50 @@ func TestBatchJobs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("jobs = %#v, want %#v", got, want)
+	}
+}
+
+func TestBatchJobsOutputCollisions(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	derived := "https://example.com/show/episode-01/SEG.m3u8"
+
+	tests := []struct {
+		name    string
+		lines   []string
+		want    []string
+		wantErr string
+	}{
+		{name: "explicit reuses derived", lines: []string{derived, derived + " episode-01.mp4"}, wantErr: ":2: episode-01.mp4 is already the output"},
+		{name: "explicit reuses explicit", lines: []string{derived + " a.mp4", derived + " ./a.mp4"}, wantErr: ":2: ./a.mp4 is already the output"},
+		{name: "derived avoids explicit", lines: []string{derived + " episode-01.mp4", derived}, want: []string{"episode-01.mp4", filepath.Join(dir, "episode-01-2.mp4")}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := filepath.Join(dir, "downloads.txt")
+			if err := os.WriteFile(input, []byte(strings.Join(tt.lines, "\n")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			jobs, err := CLI{OutputDir: dir}.batchJobs(input)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want substring %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var got []string
+			for _, job := range jobs {
+				got = append(got, job.output)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("outputs = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
