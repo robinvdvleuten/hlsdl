@@ -35,10 +35,8 @@ func (cli CLI) Run(parent context.Context, stdout, stderr io.Writer) error {
 		return errors.New("ffmpeg was not found on PATH")
 	}
 
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		return errors.New("ffprobe was not found on PATH")
-	}
+	// ffprobe is optional: without it ffmpeg picks the streams and progress has no total.
+	ffprobe, _ := exec.LookPath("ffprobe")
 
 	ctx := parent
 	cancel := func() {}

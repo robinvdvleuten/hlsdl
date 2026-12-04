@@ -36,7 +36,12 @@ type ffprobeFormat struct {
 	Duration string `json:"duration"`
 }
 
+// probeInput returns an empty result when ffprobe is missing or fails; probing is best-effort.
 func probeInput(parent context.Context, ffprobe, inputURL string) probeResult {
+	if ffprobe == "" {
+		return probeResult{}
+	}
+
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 

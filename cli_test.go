@@ -1,12 +1,58 @@
 package main
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// fakeFFmpeg leaves only an ffmpeg running script on PATH, so ffprobe is missing.
+func fakeFFmpeg(t *testing.T, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a shell script")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ffmpeg"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+func TestRunInput(t *testing.T) {
+	fakeFFmpeg(t, "exit 0")
+	dir := t.TempDir()
+
+	tests := []struct {
+		name    string
+		input   string
+		output  string
+		wantErr string
+	}{
+		{name: "http URL without ffprobe", input: "http://example.com/show/SEG.m3u8", output: filepath.Join(dir, "show.mp4")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cli := CLI{Input: tt.input, Output: tt.output, OutputDir: dir, Quiet: true}
+			err := cli.Run(context.Background(), io.Discard, io.Discard)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
 
 func TestParseHTTPURL(t *testing.T) {
 	tests := []struct {

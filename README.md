@@ -2,8 +2,8 @@
 
 A small Go CLI for downloading HLS (`.m3u8`) streams to local MP4 files.
 
-It uses `ffmpeg` for the actual download/remux work, `ffprobe` to select the
-best available stream when possible, and a compact terminal progress indicator
+It uses `ffmpeg` for the actual download/remux work, `ffprobe` (optional) to
+select the best available stream when possible, and a compact terminal progress indicator
 while the download runs.
 
 ## Features
@@ -20,7 +20,7 @@ while the download runs.
 
 - Go 1.24 or newer
 - `ffmpeg`
-- `ffprobe`
+- `ffprobe` (optional; usually installed with `ffmpeg`)
 
 On macOS with Homebrew:
 
@@ -164,8 +164,9 @@ For master playlists, the tool asks `ffprobe` for available streams and maps the
 best video stream it can identify, preferring higher bitrate and then higher
 resolution. Audio from the same program is used when available.
 
-If probing fails or duration is unavailable, the download still proceeds with
-ffmpeg defaults and the UI falls back to an indeterminate spinner.
+If `ffprobe` is not installed, probing fails, or duration is unavailable, the
+download still proceeds with ffmpeg defaults and the UI shows a spinner with the
+processed time instead of a percentage and total.
 
 DRM-protected streams are not supported.
 
