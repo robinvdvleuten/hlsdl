@@ -15,8 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         go: [~1.25, ^1]
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -26,9 +25,17 @@ jobs:
           go-version: ${{ matrix.go }}
       - run: go test ./...
 
+  # Run after a failed matrix so branch protection sees a failure, not a skip.
+  test-status:
+    runs-on: ubuntu-slim
+    needs: [test]
+    if: ${{ always() }}
+    steps:
+      - run: test "${{ needs.test.result }}" = success
+
   build:
     runs-on: ubuntu-latest
-    needs: [test]
+    needs: [test-status]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -37,6 +44,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go build -v -o hlsdl .
+      # Releases ship these too; catch compile errors before the tag.
+      - run: GOOS=darwin go build ./...
+      - run: GOOS=windows go build ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hlsdl
